@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, StrictFloat
 
 from cuvis_ai_schemas.base import BaseSchemaModel
 
@@ -27,13 +27,13 @@ class EmaConfig(BaseSchemaModel):
     average is then only kept in the checkpoints).
     """
 
-    decay: float = Field(
+    decay: StrictFloat = Field(
         default=0.999,
         gt=0.0,
         le=1.0,
         description="Weight of the old average per update, in (0, 1]",
     )
-    tau: float = Field(
+    tau: StrictFloat = Field(
         default=0.0,
         ge=0.0,
         allow_inf_nan=False,

@@ -43,6 +43,25 @@ def test_out_of_range_values_are_refused(field, value):
         EmaConfig(**{field: value})
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("decay", True),
+        ("tau", True),
+    ],
+)
+def test_bool_values_are_refused(field, value):
+    with pytest.raises(ValidationError):
+        EmaConfig(**{field: value})
+
+
+def test_plain_ints_still_load_as_floats():
+    block = EmaConfig(tau=2000, decay=1)
+    assert (block.tau, block.decay) == (2000.0, 1.0)
+    assert isinstance(block.tau, float)
+    assert isinstance(block.decay, float)
+
+
 def test_unknown_keys_are_refused():
     with pytest.raises(ValidationError):
         EmaConfig.from_dict({"decay": 0.99, "momentum": 0.9})
