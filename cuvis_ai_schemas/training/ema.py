@@ -36,6 +36,7 @@ class EmaConfig(BaseSchemaModel):
     tau: float = Field(
         default=0.0,
         ge=0.0,
+        allow_inf_nan=False,
         description=(
             "Warm-up time constant in updates: the decay ramps up as "
             "decay * (1 - exp(-n / tau)); 0 keeps it constant"

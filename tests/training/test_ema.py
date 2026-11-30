@@ -32,6 +32,8 @@ def test_rfdetr_style_block():
         ("decay", 0.0),
         ("decay", 1.01),
         ("tau", -1.0),
+        ("tau", float("inf")),
+        ("tau", float("nan")),
         ("update_interval", 0),
         ("evaluate", "best"),
     ],
