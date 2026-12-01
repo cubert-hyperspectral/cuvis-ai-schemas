@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any, ClassVar, Literal
 
-from pydantic import Field
+from pydantic import Field, StrictFloat, model_validator
 
 from cuvis_ai_schemas.base import BaseSchemaModel
+
+EvaluationWeights = Literal["averaged", "live"]
 
 
 class EarlyStoppingConfig(BaseSchemaModel):
@@ -92,6 +94,71 @@ class LearningRateMonitorConfig(BaseSchemaModel):
     log_weight_decay: bool = Field(default=False, description="Log weight decay values as well")
 
 
+class EMAWeightAveragingConfig(BaseSchemaModel):
+    """Keep a running exponential moving average of the trained weights.
+
+    The optimizer only ever moves the live weights; a weight-averaging callback keeps
+    a running average next to them and never feeds it back into training. Every float
+    buffer of the pipeline is always averaged too, and the average lives on the
+    model's device. Built by cuvis-ai-core, mirroring
+    ``pytorch_lightning.callbacks.EMAWeightAveraging``'s arguments where their meaning
+    matches.
+    """
+
+    decay: StrictFloat = Field(
+        default=0.999,
+        gt=0.0,
+        le=1.0,
+        description="Share of the previous average an update keeps, in (0, 1]. Mirrors "
+        "Lightning's `decay`.",
+    )
+    update_every_n_steps: int = Field(
+        default=1,
+        ge=0,
+        description="Update when the zero-based optimizer step index is a multiple of this; "
+        "0 means no step updates (epoch-only averaging). Mirrors Lightning's "
+        "`update_every_n_steps`.",
+    )
+    update_starting_at_step: int | None = Field(
+        default=None,
+        ge=0,
+        description="First zero-based step index that may update; None allows every "
+        "eligible step. Mirrors Lightning's `update_starting_at_step`.",
+    )
+    update_starting_at_epoch: int | None = Field(
+        default=None,
+        ge=0,
+        description="None: no epoch-end updates. n: one extra update at every epoch end "
+        "from epoch n on. Mirrors Lightning's `update_starting_at_epoch`.",
+    )
+    decay_warmup_tau: StrictFloat = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Warm-up time constant in updates: 0 disables the warm-up; otherwise "
+        "the effective decay is `decay * (1 - exp(-updates / tau))`.",
+    )
+    evaluate_with: EvaluationWeights = Field(
+        default="averaged",
+        description="Which weights validation, test and the final model use.",
+    )
+
+    @model_validator(mode="after")
+    def _check_some_update_can_run(self) -> EMAWeightAveragingConfig:
+        """Refuse a config that would never update.
+
+        `update_every_n_steps=0` with no epoch-end target runs no update at all, so
+        `evaluate_with: averaged` would silently score the live weights.
+        """
+        if self.update_every_n_steps == 0 and self.update_starting_at_epoch is None:
+            raise ValueError(
+                "update_every_n_steps=0 with update_starting_at_epoch unset would never "
+                "update the average; set update_starting_at_epoch or a positive "
+                "update_every_n_steps"
+            )
+        return self
+
+
 class CallbacksConfig(BaseSchemaModel):
     """Callbacks configuration."""
 
@@ -107,12 +174,24 @@ class CallbacksConfig(BaseSchemaModel):
     learning_rate_monitor: LearningRateMonitorConfig | None = Field(
         default=None, description="Learning rate monitor configuration"
     )
+    ema_weight_averaging: EMAWeightAveragingConfig | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Weight averaging configuration (optional). Unset trains without an average "
+            "and is left out when the config is written, so a reader that predates the "
+            "field still reads it. Built by cuvis-ai-core, not by "
+            "create_callbacks_from_config."
+        ),
+    )
 
 
 def create_callbacks_from_config(config: CallbacksConfig | None) -> list[Any]:
     """Create PyTorch Lightning callback instances from configuration.
 
-    Requires pytorch_lightning to be installed (optional dependency).
+    Requires pytorch_lightning to be installed (optional dependency). Builds
+    ``EarlyStopping``, ``ModelCheckpoint`` and ``LearningRateMonitor`` only;
+    ``ema_weight_averaging`` is built by cuvis-ai-core, which owns the callback class.
     """
     if config is None:
         return []
@@ -157,6 +236,7 @@ __all__ = [
     "EarlyStoppingConfig",
     "ModelCheckpointConfig",
     "LearningRateMonitorConfig",
+    "EMAWeightAveragingConfig",
     "CallbacksConfig",
     "create_callbacks_from_config",
 ]

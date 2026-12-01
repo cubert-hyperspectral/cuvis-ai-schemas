@@ -5,6 +5,7 @@ from cuvis_ai_schemas.training.calibration import CalibrationConfig
 from cuvis_ai_schemas.training.callbacks import (
     CallbacksConfig,
     EarlyStoppingConfig,
+    EMAWeightAveragingConfig,
     LearningRateMonitorConfig,
     ModelCheckpointConfig,
     create_callbacks_from_config,
@@ -22,7 +23,6 @@ from cuvis_ai_schemas.training.data import (
     SelectorKind,
     default_constraints,
 )
-from cuvis_ai_schemas.training.ema import EmaConfig
 from cuvis_ai_schemas.training.optimizer import OptimizerConfig
 from cuvis_ai_schemas.training.run import TrainRunConfig
 from cuvis_ai_schemas.training.scheduler import SchedulerConfig
@@ -33,13 +33,12 @@ __all__ = [
     # Callbacks
     "CallbacksConfig",
     "EarlyStoppingConfig",
+    "EMAWeightAveragingConfig",
     "LearningRateMonitorConfig",
     "ModelCheckpointConfig",
     "create_callbacks_from_config",
     # Config
     "TrainingConfig",
-    # Weight averaging
-    "EmaConfig",
     # Data
     "DataConfig",
     "DataSplitConfig",
