@@ -123,7 +123,8 @@ class EMAWeightAveragingConfig(BaseSchemaModel):
         default=None,
         ge=0,
         description="First zero-based step index that may update; None allows every "
-        "eligible step. Mirrors Lightning's `update_starting_at_step`.",
+        "eligible step. Has no effect when update_every_n_steps is 0. Mirrors "
+        "Lightning's `update_starting_at_step`.",
     )
     update_starting_at_epoch: int | None = Field(
         default=None,
