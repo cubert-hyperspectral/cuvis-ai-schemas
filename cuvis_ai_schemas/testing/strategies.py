@@ -46,6 +46,7 @@ from cuvis_ai_schemas.training.calibration import CalibrationConfig
 from cuvis_ai_schemas.training.callbacks import (
     CallbacksConfig,
     EarlyStoppingConfig,
+    EMAWeightAveragingConfig,
     LearningRateMonitorConfig,
 )
 from cuvis_ai_schemas.training.data import (
@@ -58,7 +59,6 @@ from cuvis_ai_schemas.training.data import (
     Selector,
     SelectorKind,
 )
-from cuvis_ai_schemas.training.ema import EmaConfig
 from cuvis_ai_schemas.training.optimizer import OptimizerConfig
 from cuvis_ai_schemas.training.scheduler import SchedulerConfig
 
@@ -459,6 +459,7 @@ def callbacks_config_strategy() -> SearchStrategy[CallbacksConfig]:
         CallbacksConfig,
         early_stopping=st.lists(early_stopping_config_strategy(), max_size=2),
         learning_rate_monitor=st.one_of(st.none(), learning_rate_monitor_config_strategy()),
+        ema_weight_averaging=st.one_of(st.none(), ema_weight_averaging_config_strategy()),
     )
 
 
@@ -473,15 +474,21 @@ def calibration_config_strategy() -> SearchStrategy[CalibrationConfig]:
     return st.one_of(st.just(CalibrationConfig()), targeted)
 
 
-def ema_config_strategy() -> SearchStrategy[EmaConfig]:
-    """Strategy for :class:`EmaConfig`: decay in (0, 1], any warm-up, either weights."""
+def ema_weight_averaging_config_strategy() -> SearchStrategy[EMAWeightAveragingConfig]:
+    """Strategy for :class:`EMAWeightAveragingConfig`: decay in (0, 1], either weights.
+
+    ``update_every_n_steps`` is kept at least 1 so every generated instance updates
+    on its own, without relying on ``update_starting_at_epoch`` to satisfy the
+    "some update can run" validator.
+    """
     return st.builds(
-        EmaConfig,
+        EMAWeightAveragingConfig,
         decay=st.floats(min_value=1e-6, max_value=1.0, allow_nan=False),
-        tau=st.floats(min_value=0.0, max_value=1e6, allow_nan=False),
-        update_interval=st.integers(min_value=1, max_value=1000),
-        update_on_epoch_end=st.booleans(),
-        evaluate=st.sampled_from(["ema", "live"]),
+        update_every_n_steps=st.integers(min_value=1, max_value=1000),
+        update_starting_at_step=st.one_of(st.none(), st.integers(min_value=0, max_value=1000)),
+        update_starting_at_epoch=st.one_of(st.none(), st.integers(min_value=0, max_value=100)),
+        decay_warmup_tau=st.floats(min_value=0.0, max_value=1e6, allow_nan=False),
+        evaluate_with=st.sampled_from(["averaged", "live"]),
     )
 
 
@@ -509,7 +516,7 @@ MODEL_STRATEGIES: dict[type[BaseSchemaModel], SearchStrategy[BaseSchemaModel]] =
     LearningRateMonitorConfig: learning_rate_monitor_config_strategy(),
     CallbacksConfig: callbacks_config_strategy(),
     CalibrationConfig: calibration_config_strategy(),
-    EmaConfig: ema_config_strategy(),
+    EMAWeightAveragingConfig: ema_weight_averaging_config_strategy(),
 }
 
 
