@@ -146,7 +146,9 @@ def _json_fault(value: object) -> str | None:
     ``_JSON_DEPTH_LIMIT``. YAML
     anchors can make a list contain itself, or a few hundred bytes stand for
     millions of values. The items of a list or mapping count before they are
-    queued, so neither is followed nor piled up first.
+    queued, so neither is followed nor piled up first. That holds for this
+    check; pydantic renders the whole input when the error it raises is
+    printed, as it does for any field.
     """
     pending: list[tuple[object, int]] = [(value, 0)]
     budget = _JSON_VALUE_LIMIT - 1
@@ -185,13 +187,21 @@ def _json_fault(value: object) -> str | None:
     return None
 
 
+_SHORT_LIMIT = 80
+
+
 def _short(value: object) -> str:
-    """A bounded repr for error messages: a huge or self-containing value stays one line."""
+    """A repr for error messages, cut to one short line.
+
+    ``reprlib`` bounds each level of a nested value, which still multiplies (six
+    items on each of six levels), so its text is cut as well.
+    """
     try:
-        return reprlib.repr(value)
+        text = reprlib.repr(value)
     except ValueError:
         # Python 3.11 and 3.12 cannot print an integer past their digit limit.
         return f"<{type(value).__name__}>"
+    return text if len(text) <= _SHORT_LIMIT else f"{text[: _SHORT_LIMIT - 3]}..."
 
 
 def _matches_type(kind: str, value: object) -> bool:
@@ -217,8 +227,9 @@ class HparamSpec(BaseSchemaModel):
     have. ``list`` marks a parameter whose value is a list of ``type``; ``min``,
     ``max`` and ``choices`` then apply to each item. ``json`` is the type of a
     parameter none of the others describes (a mapping, a nested list, a mixed
-    union): its value is any JSON value of at most 10,000 values, nested at most
-    32 levels deep, and it takes no ``list`` flag, bounds or choices. Defaults,
+    union): its value is any JSON value of at most 10,000 values (the value
+    itself and every item in it counted), nested at most 32 levels deep, and it
+    takes no ``list`` flag, bounds or choices. Defaults,
     bounds, choices and the description are values standard JSON and a proto
     string carry (no NaN, no infinity, no integer of more than 64 bits, no lone
     surrogate in any string), so a spec that validates always dumps and always

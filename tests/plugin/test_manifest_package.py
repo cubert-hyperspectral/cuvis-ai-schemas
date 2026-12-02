@@ -48,7 +48,9 @@ def test_parse_selects_package_source():
     assert manifest.capabilities[0].hparams["window"].max == 31
 
 
-@pytest.mark.parametrize("version", ["0.1.0", ">=0.1.0", "==0.1.*", "==", "== 0.1.0", "==0.1.0,<1"])
+@pytest.mark.parametrize(
+    "version", ["0.1.0", ">=0.1.0", "==0.1.*", "==", "== 0.1.0", "==0.1.0,<1", "==1!2.0.0"]
+)
 def test_version_must_be_an_exact_pin(version):
     with pytest.raises(ValidationError, match="version"):
         parse_plugin_manifest(_package(version=version))

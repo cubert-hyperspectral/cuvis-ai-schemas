@@ -245,9 +245,10 @@ def test_json_default_from_yaml_anchors_is_refused_not_expanded():
 
 
 def test_json_default_size_is_bounded():
-    assert HparamSpec(type="json", default=list(range(9_000))).default[-1] == 8_999
+    """10,000 values at most, the value itself counted: 9,999 items is the largest flat list."""
+    assert HparamSpec(type="json", default=list(range(9_999))).default[-1] == 9_998
     with pytest.raises(ValidationError) as refused:
-        HparamSpec(type="json", default=list(range(10_001)))
+        HparamSpec(type="json", default=list(range(10_000)))
     assert "10,000" in refused.value.errors()[0]["msg"]
 
 
@@ -339,6 +340,18 @@ def test_error_for_a_wrong_default_stays_short():
     with pytest.raises(ValidationError) as refused:
         HparamSpec(type="int", default=list(range(100_000)))
     assert len(refused.value.errors()[0]["msg"]) < 300
+
+
+def test_error_for_a_nested_default_stays_short():
+    """A repr bounded per level still multiplies: six items on each of six levels."""
+    value: object = [1, 2]
+    for _ in range(8):
+        value = [value] * 10
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="json", default=value)
+    message = refused.value.errors()[0]["msg"]
+    assert "10,000 values" in message
+    assert len(message) < 300
 
 
 @pytest.mark.parametrize("bound", [10**4000, 10**5000], ids=["4000 digits", "5000 digits"])
