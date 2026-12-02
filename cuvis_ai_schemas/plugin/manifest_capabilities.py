@@ -1,12 +1,14 @@
 """Plugin manifest and capability schemas.
 
 One yaml file is one plugin manifest. A manifest declares where the plugin
-comes from (a git ``repo`` + ``tag`` or a local ``path``), its logical
+comes from (a git ``repo`` + ``tag``, a local ``path``, or a prebuilt package
+by ``package_name`` + ``version`` from a named ``index``), its logical
 ``name``, the list of ``capabilities`` it provides and, optionally, the model
 ``weights`` those capabilities need. Each capability is a
 :class:`PluginCapabilityEntry`: an FQCN ``class_name`` plus the bucket it
 registers into (``node`` or ``data_module``) and, for nodes, optional palette
-metadata (port specs, category, tags, icon, doc summary). Each weight is a
+metadata (port specs, category, tags, icon, doc summary, and the constructor
+parameters as :class:`HparamSpec` entries). Each weight is a
 :class:`PluginWeightEntry`: one pinned file in a public Hugging Face mirror
 (repo id, revision, sha256, size) plus what it is used for and which node
 hyper-parameter selects it, so a consumer can provision and check the weights
@@ -16,7 +18,7 @@ own package, installed whenever the manifest is part of a pipeline's plugin set.
 The cuvis-ai server reads a plugin's declared capabilities to answer the
 node-palette RPC without ever importing the plugin's Python modules.
 :class:`PluginCapabilities` is the install-stripped view used for exactly that:
-it drops the source (repo/path) and keeps only what the palette needs.
+it drops the source (repo, path or index) and keeps only what the palette needs.
 
 The types are declared in dependency order so the whole module is a clean DAG
 (``NodePortSpec`` -> ``PluginCapabilityEntry``, ``AuxFile`` -> ``PluginWeightEntry``
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import math
 import re
+import reprlib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -100,31 +103,98 @@ class NodePortSpec(BaseSchemaModel):
 # ---------------------------------------------------------------------------
 _NUMERIC_TYPES = ("int", "float")
 
+# An integer of a spec fits in 64 bits, signed or unsigned. Every JSON, YAML and proto
+# reader of the stack holds such a value, and writing it never meets the digit limit
+# Python puts on the text of an integer.
+_INT_MIN = -(2**63)
+_INT_MAX = 2**64 - 1
 
-def _is_finite_number(value: object) -> bool:
-    """Whether a value is an int or a finite float (bool is never a number here)."""
-    if isinstance(value, bool):
+
+def _number_fault(value: int | float) -> str | None:
+    """Say why a number is not one a spec carries, or None when it is (never called for a bool)."""
+    if isinstance(value, float):
+        return None if math.isfinite(value) else f"{value!r} is not a finite number"
+    if not _INT_MIN <= value <= _INT_MAX:
+        return f"an integer of {value.bit_length()} bits does not fit in 64 bits"
+    return None
+
+
+# What a 'json' default may hold: this many values (every list, mapping and item counted),
+# with lists and mappings nested this deep. Both are far above what a constructor default
+# needs and far below what the JSON writers and readers handle.
+_JSON_VALUE_LIMIT = 10_000
+_JSON_DEPTH_LIMIT = 32
+
+_LONE_SURROGATE = "a lone surrogate, which UTF-8 cannot encode"
+
+
+def _is_text(value: str) -> bool:
+    """Whether a string is text UTF-8 carries: ``to_json`` and a proto string need that."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
         return False
-    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+    return True
 
 
-def _is_json_value(value: object) -> bool:
-    """Whether standard JSON carries a value unchanged: no NaN, no tuple, text keys only."""
-    if value is None or isinstance(value, bool | str):
-        return True
-    if isinstance(value, int | float):
-        return _is_finite_number(value)
-    if isinstance(value, list):
-        return all(_is_json_value(item) for item in value)
-    if isinstance(value, dict):
-        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
-    return False
+def _json_fault(value: object) -> str | None:
+    """Say why a value is not a JSON value a spec carries, or None when it is one.
+
+    Standard JSON carries it unchanged: no NaN, no tuple, text keys only, and
+    integers of at most 64 bits. The walk also keeps to ``_JSON_VALUE_LIMIT`` and
+    ``_JSON_DEPTH_LIMIT``. YAML
+    anchors can make a list contain itself, or a few hundred bytes stand for
+    millions of values. The items of a list or mapping count before they are
+    queued, so neither is followed nor piled up first.
+    """
+    pending: list[tuple[object, int]] = [(value, 0)]
+    budget = _JSON_VALUE_LIMIT - 1
+    while pending:
+        item, depth = pending.pop()
+        if item is None or isinstance(item, bool):
+            continue
+        if isinstance(item, str):
+            if not _is_text(item):
+                return f"a string holds {_LONE_SURROGATE}"
+            continue
+        if isinstance(item, int | float):
+            fault = _number_fault(item)
+            if fault is not None:
+                return fault
+            continue
+        if not isinstance(item, list | dict):
+            return (
+                f"a value of type {type(item).__name__!r} is none of null, a boolean, "
+                "a number, a string, a list or a mapping"
+            )
+        if depth >= _JSON_DEPTH_LIMIT:
+            return f"lists and mappings are nested deeper than {_JSON_DEPTH_LIMIT} levels"
+        budget -= len(item)
+        if budget < 0:
+            return f"it holds more than {_JSON_VALUE_LIMIT:,} values"
+        if isinstance(item, dict):
+            for key in item:
+                if not isinstance(key, str):
+                    return f"a mapping key of type {type(key).__name__!r} is not a string"
+                if not _is_text(key):
+                    return f"a mapping key holds {_LONE_SURROGATE}"
+            pending.extend((child, depth + 1) for child in item.values())
+        else:
+            pending.extend((child, depth + 1) for child in item)
+    return None
+
+
+def _short(value: object) -> str:
+    """A bounded repr for error messages: a huge or self-containing value stays one line."""
+    try:
+        return reprlib.repr(value)
+    except ValueError:
+        # Python 3.11 and 3.12 cannot print an integer past their digit limit.
+        return f"<{type(value).__name__}>"
 
 
 def _matches_type(kind: str, value: object) -> bool:
-    """Whether a JSON value fits an hparam ``type`` (bool is never a number here)."""
-    if kind == "json":
-        return _is_json_value(value)
+    """Whether a value fits a scalar hparam ``type`` or 'enum' (bool is never a number here)."""
     if kind == "bool":
         return isinstance(value, bool)
     if isinstance(value, bool):
@@ -146,9 +216,12 @@ class HparamSpec(BaseSchemaModel):
     have. ``list`` marks a parameter whose value is a list of ``type``; ``min``,
     ``max`` and ``choices`` then apply to each item. ``json`` is the type of a
     parameter none of the others describes (a mapping, a nested list, a mixed
-    union): its value is any JSON value, and it takes no ``list`` flag, bounds
-    or choices. Defaults, bounds and choices are values standard JSON carries,
-    so a spec that validates always converts to its proto message.
+    union): its value is any JSON value of at most 10,000 values, nested at most
+    32 levels deep, and it takes no ``list`` flag, bounds or choices. Defaults,
+    bounds, choices and the description are values standard JSON and a proto
+    string carry (no NaN, no infinity, no integer of more than 64 bits, no lone
+    surrogate in any string), so a spec that validates always dumps and always
+    converts to its proto message.
     """
 
     model_config = ConfigDict(
@@ -165,7 +238,10 @@ class HparamSpec(BaseSchemaModel):
     is_list: bool = Field(default=False, alias="list", description="The value is a list of 'type'.")
     default: Any = Field(
         default=None,
-        description="Default value (JSON); absent for a required parameter.",
+        description=(
+            "Default value (JSON); absent for a required parameter. None means no default, "
+            "so a parameter whose default is None is written as nullable without a default."
+        ),
     )
     required: bool = False
     nullable: bool = Field(default=False, description="None is an allowed value.")
@@ -176,6 +252,30 @@ class HparamSpec(BaseSchemaModel):
         description="Allowed values, 'enum' only: strings or finite numbers, each one once.",
     )
     description: str = ""
+
+    @field_validator("min", "max", mode="before")
+    @classmethod
+    def _require_exact_bound(cls, value: object) -> object:
+        """Take a float or an integer a double holds exactly; refuse every other value.
+
+        A bound is a double here and on the wire. An integer that changes when it
+        becomes one (``2**63 - 1`` turns into ``2**63``) would move the range it
+        declares, so it is refused before the conversion. Text and ``Decimal``
+        are refused too: they would be converted without that check.
+        """
+        if value is None:
+            return value
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            kind = "a boolean" if isinstance(value, bool) else type(value).__name__
+            raise ValueError(f"a bound must be a number (int or float), got {kind}")
+        if isinstance(value, int):
+            try:
+                exact = int(float(value)) == value
+            except OverflowError:
+                exact = False
+            if not exact:
+                raise ValueError(f"the bound {value} cannot be held exactly as a double")
+        return value
 
     @field_validator("min", "max")
     @classmethod
@@ -190,11 +290,24 @@ class HparamSpec(BaseSchemaModel):
     def _validate_choices(cls, values: list[Any]) -> list[Any]:
         """Require strings or finite numbers that differ as values (1 and 1.0 are one choice)."""
         for value in values:
-            if not (isinstance(value, str) or _is_finite_number(value)):
-                raise ValueError(f"choices must be strings or finite numbers, got {value!r}")
+            if isinstance(value, bool) or not isinstance(value, str | int | float):
+                raise ValueError(f"choices must be strings or finite numbers, got {_short(value)}")
+            if isinstance(value, str):
+                if not _is_text(value):
+                    raise ValueError(f"the choice {_short(value)} holds {_LONE_SURROGATE}")
+            elif (fault := _number_fault(value)) is not None:
+                raise ValueError(f"choices must be strings or finite numbers: {fault}")
         if len(set(values)) != len(values):
-            raise ValueError(f"choices must be unique, got {values!r}")
+            raise ValueError(f"choices must be unique, got {_short(values)}")
         return values
+
+    @field_validator("description")
+    @classmethod
+    def _require_encodable_description(cls, value: str) -> str:
+        """Refuse a lone surrogate: the proto string that carries the text is UTF-8."""
+        if not _is_text(value):
+            raise ValueError(f"description holds {_LONE_SURROGATE}")
+        return value
 
     @model_validator(mode="after")
     def _check_consistency(self) -> HparamSpec:
@@ -225,7 +338,7 @@ class HparamSpec(BaseSchemaModel):
                 raise ValueError("an optional hparam without a default must be nullable")
             return self
         if self.is_list and not isinstance(self.default, list):
-            raise ValueError(f"default of a list hparam must be a list, got {self.default!r}")
+            raise ValueError(f"default of a list hparam must be a list, got {_short(self.default)}")
         for value in self.default if self.is_list else [self.default]:
             self._check_value(value)
         return self
@@ -233,22 +346,28 @@ class HparamSpec(BaseSchemaModel):
     def _check_value(self, value: Any) -> None:
         """Check one default value (or list item) against type, range and choices."""
         if self.type == "json":
-            if not _is_json_value(value):
+            fault = _json_fault(value)
+            if fault is not None:
                 raise ValueError(
-                    f"default {value!r} is not a JSON value (null, a boolean, a finite number, "
-                    "a string, a list, or a mapping with string keys)"
+                    f"default {_short(value)} is not a JSON value a spec carries: {fault}"
                 )
             return
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError(f"default {value!r} is not a finite number")
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            fault = _number_fault(value)
+            if fault is not None:
+                raise ValueError(f"default: {fault}")
         if not _matches_type(self.type, value):
-            raise ValueError(f"default {value!r} does not match type {self.type!r}")
+            raise ValueError(f"default {_short(value)} does not match type {self.type!r}")
+        if isinstance(value, str) and not _is_text(value):
+            raise ValueError(f"default {_short(value)} holds {_LONE_SURROGATE}")
         # A choice counts only with its own type: 1.0 is not the choice 1, so the JSON text
         # of a default is always the JSON text of one of the choices.
         if self.type == "enum" and not any(
             type(choice) is type(value) and choice == value for choice in self.choices
         ):
-            raise ValueError(f"default {value!r} is not one of the choices {self.choices!r}")
+            raise ValueError(
+                f"default {_short(value)} is not one of the choices {_short(self.choices)}"
+            )
         if self.min is not None and value < self.min or self.max is not None and value > self.max:
             raise ValueError(f"default {value!r} is outside the range [{self.min}, {self.max}]")
 
@@ -641,8 +760,8 @@ class _BasePluginManifest(BaseSchemaModel):
 
     Carries the logical ``name`` (how pipelines and the catalog refer to the
     plugin), the declared ``capabilities``, and an optional ``package_name``.
-    Concrete subclasses add the source: a git ``repo`` + ``tag`` or a local
-    ``path``.
+    Concrete subclasses add the source: a git ``repo`` + ``tag``, a local
+    ``path``, or a package ``version`` from a named ``index``.
     """
 
     name: str = Field(
@@ -662,7 +781,7 @@ class _BasePluginManifest(BaseSchemaModel):
             "The capabilities this plugin provides. Each entry is one node or "
             "data module: an FQCN 'class_name' (the install + import target) "
             "plus, for nodes, optional palette metadata (category, tags, "
-            "icon_svg, input/output specs, doc_summary)."
+            "icon_svg, input/output specs, doc_summary, hparams)."
         ),
     )
 
@@ -827,7 +946,7 @@ class LocalPluginSource(_BasePluginManifest):
         return plugin_path
 
 
-# An index name: lower-case letters and digits, with single '-' runs between them.
+# An index name: lower-case letters, digits and '-', with a letter or digit at both ends.
 _INDEX_NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 # '==' and a PEP 440 public version without wildcards, local labels or extra clauses.
 # An epoch ('1!2.0') is left out on purpose: no package of ours uses one.
@@ -848,10 +967,20 @@ class PackagePluginSource(_BasePluginManifest):
 
     package_name: str = Field(
         min_length=1,
-        description="The package to install, e.g. 'cuvis-ai-closed-samples'.",
+        description=(
+            "The package to install, e.g. 'cuvis-ai-closed-samples': the same distribution "
+            "name the other sources carry as an option, required here because no checkout "
+            "can supply it."
+        ),
     )
     version: str = Field(
-        description="Exact version pin, e.g. '==0.1.0'. Ranges and wildcards are rejected.",
+        description=(
+            "Exact version pin, e.g. '==0.1.0'. Ranges, wildcards and local labels are "
+            "rejected. A resolver reads '==0.1.0' as also matching a local build such as "
+            "'0.1.0+cpu', so an installer checks the installed version itself: it parses "
+            "that version and 'pinned_version' and compares them as versions, the local "
+            "label counted ('1.0' and '1.0.0' are one release, '1.0.0+cpu' is another)."
+        ),
     )
     index: str = Field(
         description=(
@@ -906,7 +1035,15 @@ class PackagePluginSource(_BasePluginManifest):
 
     @property
     def pinned_version(self) -> str:
-        """The pinned release without the '==' prefix, e.g. '0.1.0'."""
+        """The pinned release without the '==' prefix, e.g. '0.1.0'.
+
+        This is the whole version the manifest stands for. PEP 440 lets
+        ``==0.1.0`` match ``0.1.0+anything``, so whoever installs the package
+        compares the installed version with this one, both parsed as versions
+        and with the local label counted: ``1.0`` and ``1.0.0`` are one release,
+        ``1.0.0+cpu`` is another. Comparing the two strings would refuse the
+        first pair.
+        """
         return self.version.removeprefix("==")
 
 
@@ -1029,7 +1166,8 @@ def load_plugin_manifest(yaml_path: Path) -> PluginManifest:
     if not data:
         msg = (
             f"Plugin manifest is empty: {yaml_path}. A manifest must declare "
-            "'name', a source ('path' or 'repo'+'tag'), and 'capabilities'."
+            "'name', a source ('path', 'repo'+'tag', or 'package_name'+'version'+'index'), "
+            "and 'capabilities'."
         )
         raise ValueError(msg)
 
@@ -1053,9 +1191,12 @@ def write_plugin_manifest(manifest: PluginManifest, yaml_path: Path) -> None:
         if not data.get(key):
             # A manifest without weights or extras is written as earlier releases wrote it.
             data.pop(key, None)
+    # Dumped before the file is opened: a manifest that cannot be written must not empty
+    # the file it would have replaced.
+    text = yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
     with yaml_path.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, sort_keys=False, default_flow_style=False)
+        f.write(text)
 
 
 __all__ = [

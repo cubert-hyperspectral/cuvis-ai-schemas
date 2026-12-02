@@ -762,8 +762,8 @@ message PluginManifest {
 // Plugin information
 message PluginInfo {
   string name = 1;
-  string type = 2;  // "git" or "local"
-  string source = 3;  // repo URL or filesystem path
+  string type = 2;  // "git", "local" or "package"
+  string source = 3;  // repo URL, filesystem path, or package index name
   string tag = 4;  // Git tag (if applicable)
   repeated string capabilities = 5;  // Class paths the plugin provides
 }

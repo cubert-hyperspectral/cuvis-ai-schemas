@@ -131,7 +131,11 @@ _json_values: SearchStrategy[object] = st.recursive(
 
 
 def hparam_spec_strategy() -> SearchStrategy[HparamSpec]:
-    """Strategy for a valid :class:`HparamSpec`: bounded, required, enum, list, nullable, json."""
+    """Strategy for a valid :class:`HparamSpec`.
+
+    Covers bounded ints and floats, required (also required and nullable), enums
+    of strings and of numbers, lists (of scalars and of an enum), nullable and json.
+    """
     bounded = st.integers(-5, 5).flatmap(
         lambda low: st.builds(
             HparamSpec,
@@ -156,6 +160,14 @@ def hparam_spec_strategy() -> SearchStrategy[HparamSpec]:
         st.just(HparamSpec(type="str", nullable=True)),
         st.builds(HparamSpec, type=st.just("json"), default=_json_values, description=short_text),
         st.just(HparamSpec(type="json", required=True)),
+        st.just(HparamSpec(type="int", required=True, nullable=True)),
+        unit_floats.map(lambda value: HparamSpec(type="float", min=0.0, max=1.0, default=value)),
+        st.sampled_from([1, 2, 4]).map(
+            lambda pick: HparamSpec(type="enum", choices=[1, 2, 4], default=pick)
+        ),
+        st.lists(st.sampled_from(["abs", "sq"]), max_size=3).map(
+            lambda picks: HparamSpec(type="enum", list=True, choices=["abs", "sq"], default=picks)
+        ),
     )
 
 

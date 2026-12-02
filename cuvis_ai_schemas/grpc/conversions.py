@@ -90,6 +90,19 @@ def hparam_spec_to_proto(name: str, spec: HparamSpec) -> cuvis_ai_pb2.HparamSpec
     )
 
 
+def _loads_wire_json(text: str) -> object:
+    """Parse JSON text from the wire; every way it can fail is a ``ValueError``.
+
+    The parser gives up on deeply nested text with ``RecursionError``, which is
+    not one. A reader that skips a broken entry by catching ``ValueError`` would
+    lose the whole catalog to it.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError as error:
+        raise ValueError("JSON text is nested deeper than the parser goes") from error
+
+
 def proto_to_hparam_spec(message: cuvis_ai_pb2.HparamSpec) -> HparamSpec:
     """Read a ``NodeInfo.hparams`` entry back into an :class:`HparamSpec`.
 
@@ -97,15 +110,24 @@ def proto_to_hparam_spec(message: cuvis_ai_pb2.HparamSpec) -> HparamSpec:
     read as ``json``: the default stays the JSON value it is, and the list
     flag, the bounds and the choices are dropped, since ``json`` takes none.
     The parameter then shows as raw JSON instead of failing the whole catalog.
+    Such a spec is a stand-in for display, not the server's declaration: without
+    a default it is read as nullable even when the message did not say so,
+    because a spec without a default is either required or nullable.
+
+    Raises:
+        ValueError: a message that is not a valid spec (JSON that does not
+            parse or is nested deeper than the parser goes, a default the spec
+            rules refuse, fields that contradict each other). Both
+            ``json.JSONDecodeError`` and pydantic's ``ValidationError`` are
+            ``ValueError``, so a reader can skip one broken entry and keep the
+            rest of the catalog.
     """
-    default = json.loads(message.default_json) if message.default_json else None
+    default = _loads_wire_json(message.default_json) if message.default_json else None
     if message.type not in _HPARAM_TYPES:
         return HparamSpec(
             type="json",
             default=default,
             required=message.required,
-            # Without a default a spec is required or nullable; the rules of a type
-            # this release does not know are not ours to enforce.
             nullable=message.nullable or (default is None and not message.required),
             description=message.description,
         )
@@ -118,7 +140,7 @@ def proto_to_hparam_spec(message: cuvis_ai_pb2.HparamSpec) -> HparamSpec:
             "nullable": message.nullable,
             "min": message.min if message.HasField("min") else None,
             "max": message.max if message.HasField("max") else None,
-            "choices": [json.loads(choice) for choice in message.choices_json],
+            "choices": [_loads_wire_json(choice) for choice in message.choices_json],
             "description": message.description,
         }
     )

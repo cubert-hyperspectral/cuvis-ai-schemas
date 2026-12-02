@@ -40,13 +40,12 @@ def test_manifest_without_hparams_is_written_as_0_14_4_wrote_it(name: str, tmp_p
 def test_manifest_without_hparams_dumps_as_0_14_4_dumped_it(name: str) -> None:
     """The dict and JSON forms travel to servers on older schemas, which refuse a new key."""
     golden = _DATA / f"{name}_written_by_0_14_4.yaml"
-    dumped_by_0_14_4 = json.loads(
-        (_DATA / f"{name}_to_json_by_0_14_4.json").read_text(encoding="utf-8")
-    )
+    json_by_0_14_4 = (_DATA / f"{name}_to_json_by_0_14_4.json").read_text(encoding="utf-8")
     manifest = parse_plugin_manifest(yaml.safe_load(golden.read_text(encoding="utf-8")))
 
-    assert json.loads(manifest.to_json()) == dumped_by_0_14_4
-    assert manifest.to_dict() == dumped_by_0_14_4
+    assert manifest.to_json() == json_by_0_14_4.rstrip("\r\n")
+    assert manifest.to_dict() == json.loads(json_by_0_14_4)
+    assert manifest.model_dump() == json.loads(json_by_0_14_4)
 
 
 def test_golden_manifests_cover_the_optional_blocks() -> None:

@@ -9,6 +9,7 @@ import yaml
 from pydantic import ValidationError
 
 from cuvis_ai_schemas.plugin import (
+    HparamSpec,
     PackagePluginSource,
     load_plugin_manifest,
     parse_plugin_manifest,
@@ -111,6 +112,17 @@ def test_package_nodes_must_declare_hparams():
     assert parse_plugin_manifest(_package(capabilities=[{**node, "hparams": {}}]))
 
 
+def test_data_module_entry_of_a_package_source_needs_no_hparams():
+    data_module = {
+        "class_name": "closed_pkg.data.ClosedDataModule",
+        "kind": "data_module",
+        "data_module_name": "closed",
+    }
+    manifest = parse_plugin_manifest(_package(capabilities=[_NODE, data_module]))
+    assert [entry.kind for entry in manifest.capabilities] == ["node", "data_module"]
+    assert manifest.capabilities[1].hparams is None
+
+
 def test_write_then_load_round_trip(tmp_path: Path):
     manifest = parse_plugin_manifest(_package(extras=["tensorrt"]))
     path = tmp_path / "closed_samples.yaml"
@@ -128,6 +140,23 @@ def test_written_open_manifest_has_no_hparams_key(tmp_path: Path):
     path = tmp_path / "p.yaml"
     write_plugin_manifest(manifest, path)
     assert "hparams" not in path.read_text(encoding="utf-8")
+
+
+def test_failed_write_leaves_the_existing_manifest_alone(tmp_path: Path):
+    """The writer dumps before it opens the file, so a failed dump cannot empty it."""
+    manifest = parse_plugin_manifest(_package())
+    path = tmp_path / "closed_samples.yaml"
+    write_plugin_manifest(manifest, path)
+    written = path.read_bytes()
+
+    # Built past validation: an integer whose text passes the interpreter's digit limit.
+    unwritable = HparamSpec.model_construct(type="int", default=10**5000)
+    node = manifest.capabilities[0].model_copy(update={"hparams": {"window": unwritable}})
+    broken = manifest.model_copy(update={"capabilities": [node]})
+
+    with pytest.raises(ValueError):
+        write_plugin_manifest(broken, path)
+    assert path.read_bytes() == written
 
 
 def test_missing_source_error_names_the_package_shape():

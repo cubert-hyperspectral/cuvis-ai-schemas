@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
+from decimal import Decimal
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from cuvis_ai_schemas.plugin import HparamSpec, PluginCapabilityEntry
@@ -192,6 +195,156 @@ def test_int_bounds_are_whole_numbers():
         HparamSpec(type="int", default=2, min=1.5)
     with pytest.raises(ValidationError, match="whole"):
         HparamSpec(type="int", list=True, default=[2], max=3.5)
+
+
+def test_bounds_refuse_booleans_and_integers_a_double_cannot_hold():
+    """The wire carries a bound as a double, so a bound has to survive that unchanged."""
+    with pytest.raises(ValidationError, match="boolean"):
+        HparamSpec(type="int", default=5, min=True, max=10)
+    with pytest.raises(ValidationError, match="exactly"):
+        HparamSpec(type="int", default=2**63, max=2**63 - 1)
+    with pytest.raises(ValidationError, match="exactly"):
+        HparamSpec(type="int", default=2**53 + 1, max=2**53 + 1)
+    with pytest.raises(ValidationError, match="exactly"):
+        HparamSpec(type="int", default=2**53, min=2**53 + 1)
+    assert HparamSpec(type="int", default=2**63, max=2**63).max == 2**63
+    with pytest.raises(ValidationError, match="range"):
+        HparamSpec(type="int", default=2**63 + 1024, max=2**63)
+
+
+def test_bound_is_a_number_not_text():
+    """A quoted number would be converted without the exactness check, so it is refused."""
+    with pytest.raises(ValidationError, match="number"):
+        HparamSpec(type="int", default=2**63, max="9223372036854775807")
+    with pytest.raises(ValidationError, match="number"):
+        HparamSpec(type="float", default=0.5, max=Decimal("1"))
+    assert HparamSpec(type="float", default=0.5, min=0, max=1.5).max == 1.5
+
+
+def test_list_of_enum_checks_each_item_against_the_choices():
+    spec = HparamSpec(type="enum", list=True, choices=["abs", "sq"], default=["abs", "sq"])
+    assert spec.default == ["abs", "sq"]
+    with pytest.raises(ValidationError, match="choices"):
+        HparamSpec(type="enum", list=True, choices=["abs", "sq"], default=["abs", "cube"])
+
+
+def test_json_default_from_yaml_anchors_is_refused_not_expanded():
+    """A cycle never ends and an alias graph of a few hundred bytes holds millions of values."""
+    cycle = yaml.safe_load("d: &d [*d]")["d"]
+    with pytest.raises(ValidationError, match="JSON"):
+        HparamSpec(type="json", default=cycle)
+
+    levels = 22
+    document = "a0: &a0 [1, 2]\n" + "".join(
+        f"a{level}: &a{level} [*a{level - 1}, *a{level - 1}]\n" for level in range(1, levels + 1)
+    )
+    graph = yaml.safe_load(document)[f"a{levels}"]
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="json", default=graph)
+    assert "JSON" in refused.value.errors()[0]["msg"]
+
+
+def test_json_default_size_is_bounded():
+    assert HparamSpec(type="json", default=list(range(9_000))).default[-1] == 8_999
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="json", default=list(range(10_001)))
+    assert "10,000" in refused.value.errors()[0]["msg"]
+
+
+def test_self_containing_list_is_refused_without_queueing_its_items():
+    """The budget counts values as they are queued, so a cycle cannot pile them up first."""
+    items: list[object] = [None] * 2_000
+    items.append(items)
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValidationError):
+            HparamSpec(type="json", default=items)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024
+
+
+def test_json_default_nesting_is_bounded():
+    """A value nested deeper than the serializers go would validate and then fail to dump."""
+
+    def nested(levels: int) -> object:
+        value: object = 0
+        for _ in range(levels):
+            value = [value]
+        return value
+
+    entry = PluginCapabilityEntry(
+        class_name="pkg.mod.Node", hparams={"deep": {"type": "json", "default": nested(32)}}
+    )
+    assert json.loads(entry.to_json())["hparams"]["deep"]["default"] == nested(32)
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="json", default=nested(33))
+    assert "32 levels" in refused.value.errors()[0]["msg"]
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"type": "str", "default": "\ud800"},
+        {"type": "str", "list": True, "default": ["fine", "\ud800"]},
+        {"type": "enum", "choices": ["\ud800"], "required": True},
+        {"type": "json", "default": {"key": ["\ud800"]}},
+        {"type": "json", "default": {"\ud800": 1}},
+    ],
+    ids=["str-default", "list-item", "choice", "json-value", "json-key"],
+)
+def test_text_in_a_spec_is_text_the_wire_can_carry(spec):
+    """A lone surrogate validates as str and then fails in to_json and in the proto string."""
+    with pytest.raises(ValidationError, match="surrogate"):
+        HparamSpec(**spec)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"type": "int", "default": 2**64},
+        {"type": "int", "default": -(2**63) - 1},
+        {"type": "float", "default": 10**5000},
+        {"type": "int", "list": True, "default": [1, 10**5000]},
+        {"type": "enum", "choices": [10**5000], "required": True},
+        {"type": "json", "default": {"k": [10**5000]}},
+    ],
+    ids=["above", "below", "float-default", "list-item", "choice", "json-value"],
+)
+def test_integer_in_a_spec_fits_in_64_bits(spec):
+    """A larger one validates and then cannot be written: its text passes the digit limit."""
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(**spec)
+    assert "64 bits" in refused.value.errors()[0]["msg"]
+
+
+def test_integers_at_the_64_bit_edges_are_carried():
+    for edge in (-(2**63), 2**64 - 1):
+        spec = HparamSpec(type="int", default=edge)
+        assert HparamSpec.from_json(spec.to_json()) == spec
+        assert HparamSpec(type="json", default=[edge]).default == [edge]
+
+
+def test_message_for_a_huge_integer_of_the_wrong_type_is_still_a_refusal():
+    """Python 3.11 and 3.12 cannot print such an integer; the refusal has to name the rule."""
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="int", list=True, default=10**5000)
+    assert "list" in refused.value.errors()[0]["msg"]
+
+
+def test_error_for_a_wrong_default_stays_short():
+    """The message names the value without writing all of it out."""
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="int", default=list(range(100_000)))
+    assert len(refused.value.errors()[0]["msg"]) < 300
+
+
+def test_description_is_text_the_wire_can_carry():
+    with pytest.raises(ValidationError, match="description"):
+        HparamSpec(type="int", default=1, description="lone surrogate \ud800 here")
+    assert HparamSpec(type="int", default=1, description="Fenster in µm").description
 
 
 def test_capability_hparams_absent_by_default():

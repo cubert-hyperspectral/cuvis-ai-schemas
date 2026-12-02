@@ -83,3 +83,42 @@ def test_unknown_type_without_default_is_still_readable() -> None:
 
     bare = cuvis_ai_pb2.HparamSpec(name="p", type="path")
     assert proto_to_hparam_spec(bare) == HparamSpec(type="json", nullable=True)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        cuvis_ai_pb2.HparamSpec(name="p", type="int", default_json="{not json"),
+        cuvis_ai_pb2.HparamSpec(name="p", type="int", default_json="1", required=True),
+        cuvis_ai_pb2.HparamSpec(name="p", type="enum", default_json='"a"', choices_json=["1"]),
+    ],
+    ids=["malformed-json", "required-with-default", "default-not-a-choice"],
+)
+def test_broken_message_of_a_known_type_raises_value_error(
+    message: cuvis_ai_pb2.HparamSpec,
+) -> None:
+    """A reader catches ValueError per entry; one broken spec need not cost the whole catalog."""
+    with pytest.raises(ValueError):
+        proto_to_hparam_spec(message)
+
+
+_NESTED_PAST_THE_PARSER = "[" * 100_000 + "]" * 100_000
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        cuvis_ai_pb2.HparamSpec(name="p", type="json", default_json=_NESTED_PAST_THE_PARSER),
+        cuvis_ai_pb2.HparamSpec(name="p", type="path", default_json=_NESTED_PAST_THE_PARSER),
+        cuvis_ai_pb2.HparamSpec(
+            name="p", type="enum", required=True, choices_json=[_NESTED_PAST_THE_PARSER]
+        ),
+    ],
+    ids=["default", "default-of-an-unknown-type", "choice"],
+)
+def test_wire_json_nested_past_the_parser_raises_value_error(
+    message: cuvis_ai_pb2.HparamSpec,
+) -> None:
+    """The parser gives up on such text with RecursionError, which no reader catches per entry."""
+    with pytest.raises(ValueError):
+        proto_to_hparam_spec(message)
