@@ -9,6 +9,7 @@ requires the ``[proto]`` extra (it imports ``cuvis_ai_pb2``).
 """
 
 import json
+from typing import get_args
 
 from cuvis_ai_schemas.enums import NodeCategory, NodeTag
 from cuvis_ai_schemas.grpc.v1 import cuvis_ai_pb2
@@ -30,6 +31,9 @@ _TAG_PY_TO_PROTO: dict[NodeTag, int] = {
     if hasattr(cuvis_ai_pb2, f"NODE_TAG_{t.name}")
 }
 _TAG_PROTO_TO_PY: dict[int, NodeTag] = {v: k for k, v in _TAG_PY_TO_PROTO.items()}
+
+# The values of HparamSpec.type this release knows; another one on the wire reads as "json".
+_HPARAM_TYPES: frozenset[str] = frozenset(get_args(HparamSpec.model_fields["type"].annotation))
 
 
 def node_category_to_proto(category: NodeCategory) -> int:
@@ -87,12 +91,29 @@ def hparam_spec_to_proto(name: str, spec: HparamSpec) -> cuvis_ai_pb2.HparamSpec
 
 
 def proto_to_hparam_spec(message: cuvis_ai_pb2.HparamSpec) -> HparamSpec:
-    """Read a ``NodeInfo.hparams`` entry back into an :class:`HparamSpec`."""
+    """Read a ``NodeInfo.hparams`` entry back into an :class:`HparamSpec`.
+
+    A ``type`` this release does not know, sent by a server on a later one, is
+    read as ``json``: the default stays the JSON value it is, and the list
+    flag, the bounds and the choices are dropped, since ``json`` takes none.
+    The parameter then shows as raw JSON instead of failing the whole catalog.
+    """
+    default = json.loads(message.default_json) if message.default_json else None
+    if message.type not in _HPARAM_TYPES:
+        return HparamSpec(
+            type="json",
+            default=default,
+            required=message.required,
+            # Without a default a spec is required or nullable; the rules of a type
+            # this release does not know are not ours to enforce.
+            nullable=message.nullable or (default is None and not message.required),
+            description=message.description,
+        )
     return HparamSpec.model_validate(
         {
             "type": message.type,
             "list": message.list,
-            "default": json.loads(message.default_json) if message.default_json else None,
+            "default": default,
             "required": message.required,
             "nullable": message.nullable,
             "min": message.min if message.HasField("min") else None,

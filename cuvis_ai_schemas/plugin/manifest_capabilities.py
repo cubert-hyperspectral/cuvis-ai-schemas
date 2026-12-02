@@ -207,6 +207,13 @@ class HparamSpec(BaseSchemaModel):
             raise ValueError("type 'json' takes no 'list' flag: a JSON value can be a list itself")
         if (self.min is not None or self.max is not None) and self.type not in _NUMERIC_TYPES:
             raise ValueError("min and max only apply to types 'int' and 'float'")
+        if self.type == "int" and any(
+            bound is not None and not bound.is_integer() for bound in (self.min, self.max)
+        ):
+            raise ValueError(
+                f"min and max of an 'int' hparam must be whole numbers, got "
+                f"[{self.min}, {self.max}]"
+            )
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"min {self.min} must not exceed max {self.max}")
         if self.required:
@@ -290,9 +297,12 @@ class PluginCapabilityEntry(BaseSchemaModel):
     doc_summary: str = ""
     hparams: dict[str, HparamSpec] | None = Field(
         default=None,
+        # Left out of every dump while unset: a reader on an older release refuses the key.
+        exclude_if=lambda value: value is None,
         description=(
             "The node's constructor parameters by name; None when the manifest does not "
-            "declare them. Required for nodes of a package source."
+            "declare them, an empty mapping for a node without parameters. Required for "
+            "nodes of a package source."
         ),
     )
 
@@ -820,6 +830,7 @@ class LocalPluginSource(_BasePluginManifest):
 # An index name: lower-case letters and digits, with single '-' runs between them.
 _INDEX_NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 # '==' and a PEP 440 public version without wildcards, local labels or extra clauses.
+# An epoch ('1!2.0') is left out on purpose: no package of ours uses one.
 _EXACT_PIN_RE = re.compile(
     r"==([0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?)"
 )

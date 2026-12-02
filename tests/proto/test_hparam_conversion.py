@@ -6,6 +6,7 @@ import pytest
 from hypothesis import given, settings
 
 from cuvis_ai_schemas.grpc.conversions import hparam_spec_to_proto, proto_to_hparam_spec
+from cuvis_ai_schemas.grpc.v1 import cuvis_ai_pb2
 from cuvis_ai_schemas.plugin import HparamSpec
 from cuvis_ai_schemas.testing.strategies import hparam_spec_strategy
 
@@ -57,3 +58,28 @@ def test_converter_writes_standard_json_only() -> None:
     broken = HparamSpec.model_construct(type="float", default=float("nan"))
     with pytest.raises(ValueError, match="JSON"):
         hparam_spec_to_proto("p", broken)
+
+
+def test_type_of_a_newer_server_reads_as_json() -> None:
+    """A type this release does not know keeps its value; what json cannot hold is dropped."""
+    message = cuvis_ai_pb2.HparamSpec(
+        name="checkpoint",
+        type="path",
+        list=True,
+        default_json='["a.pt", "b.pt"]',
+        min=1,
+        choices_json=['"a.pt"'],
+        description="Weight files",
+    )
+
+    assert proto_to_hparam_spec(message) == HparamSpec(
+        type="json", default=["a.pt", "b.pt"], description="Weight files"
+    )
+
+
+def test_unknown_type_without_default_is_still_readable() -> None:
+    required = cuvis_ai_pb2.HparamSpec(name="p", type="path", required=True)
+    assert proto_to_hparam_spec(required) == HparamSpec(type="json", required=True)
+
+    bare = cuvis_ai_pb2.HparamSpec(name="p", type="path")
+    assert proto_to_hparam_spec(bare) == HparamSpec(type="json", nullable=True)

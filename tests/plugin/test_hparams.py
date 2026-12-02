@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -183,10 +185,45 @@ def test_capability_hparams_keys_are_identifiers():
         )
 
 
+def test_int_bounds_are_whole_numbers():
+    assert HparamSpec(type="int", default=2, min=1, max=3.0).max == 3
+    assert HparamSpec(type="float", default=2, min=1.5).min == 1.5
+    with pytest.raises(ValidationError, match="whole"):
+        HparamSpec(type="int", default=2, min=1.5)
+    with pytest.raises(ValidationError, match="whole"):
+        HparamSpec(type="int", list=True, default=[2], max=3.5)
+
+
 def test_capability_hparams_absent_by_default():
     entry = PluginCapabilityEntry(class_name="pkg.mod.Node")
     assert entry.hparams is None
     assert "hparams" not in entry.model_dump(exclude_none=True)
+
+
+@pytest.mark.parametrize(
+    "dump",
+    [
+        lambda model: model.model_dump(),
+        lambda model: model.model_dump(mode="json"),
+        lambda model: model.to_dict(),
+        lambda model: json.loads(model.to_json()),
+    ],
+    ids=["model_dump", "model_dump_json_mode", "to_dict", "to_json"],
+)
+def test_undeclared_hparams_are_left_out_of_every_dump(dump):
+    """A reader on an older release refuses the key, so it only appears when declared."""
+    assert "hparams" not in dump(PluginCapabilityEntry(class_name="pkg.mod.Node"))
+    explicit_null = PluginCapabilityEntry.model_validate(
+        {"class_name": "pkg.mod.Node", "hparams": None}
+    )
+    assert "hparams" not in dump(explicit_null)
+
+    no_parameters = PluginCapabilityEntry(class_name="pkg.mod.Node", hparams={})
+    assert dump(no_parameters)["hparams"] == {}
+    declared = PluginCapabilityEntry(
+        class_name="pkg.mod.Node", hparams={"window": {"type": "int", "default": 5}}
+    )
+    assert dump(declared)["hparams"]["window"]["default"] == 5
 
 
 def test_data_module_entry_has_no_hparams():
