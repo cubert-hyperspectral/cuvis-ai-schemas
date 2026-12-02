@@ -27,6 +27,7 @@ That is why :meth:`PluginCapabilities.from_manifest` can be fully typed against
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -100,8 +101,30 @@ class NodePortSpec(BaseSchemaModel):
 _NUMERIC_TYPES = ("int", "float")
 
 
+def _is_finite_number(value: object) -> bool:
+    """Whether a value is an int or a finite float (bool is never a number here)."""
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+
+
+def _is_json_value(value: object) -> bool:
+    """Whether standard JSON carries a value unchanged: no NaN, no tuple, text keys only."""
+    if value is None or isinstance(value, bool | str):
+        return True
+    if isinstance(value, int | float):
+        return _is_finite_number(value)
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
+    return False
+
+
 def _matches_type(kind: str, value: object) -> bool:
     """Whether a JSON value fits an hparam ``type`` (bool is never a number here)."""
+    if kind == "json":
+        return _is_json_value(value)
     if kind == "bool":
         return isinstance(value, bool)
     if isinstance(value, bool):
@@ -121,7 +144,11 @@ class HparamSpec(BaseSchemaModel):
     The palette and the docs read these to show a node's parameters without
     importing the node, which matters for plugins whose code the reader may not
     have. ``list`` marks a parameter whose value is a list of ``type``; ``min``,
-    ``max`` and ``choices`` then apply to each item.
+    ``max`` and ``choices`` then apply to each item. ``json`` is the type of a
+    parameter none of the others describes (a mapping, a nested list, a mixed
+    union): its value is any JSON value, and it takes no ``list`` flag, bounds
+    or choices. Defaults, bounds and choices are values standard JSON carries,
+    so a spec that validates always converts to its proto message.
     """
 
     model_config = ConfigDict(
@@ -132,8 +159,8 @@ class HparamSpec(BaseSchemaModel):
         serialize_by_alias=True,
     )
 
-    type: Literal["int", "float", "bool", "str", "enum"] = Field(
-        description="Value type; 'enum' takes one of 'choices'."
+    type: Literal["int", "float", "bool", "str", "enum", "json"] = Field(
+        description="Value type; 'enum' takes one of 'choices', 'json' any JSON value."
     )
     is_list: bool = Field(default=False, alias="list", description="The value is a list of 'type'.")
     default: Any = Field(
@@ -144,19 +171,40 @@ class HparamSpec(BaseSchemaModel):
     nullable: bool = Field(default=False, description="None is an allowed value.")
     min: float | None = Field(default=None, description="Inclusive lower bound, numbers only.")
     max: float | None = Field(default=None, description="Inclusive upper bound, numbers only.")
-    choices: list[Any] = Field(default_factory=list, description="Allowed values, 'enum' only.")
+    choices: list[Any] = Field(
+        default_factory=list,
+        description="Allowed values, 'enum' only: strings or finite numbers, each one once.",
+    )
     description: str = ""
+
+    @field_validator("min", "max")
+    @classmethod
+    def _require_finite_bound(cls, value: float | None) -> float | None:
+        """Refuse NaN and infinity: standard JSON and a range check have no use for them."""
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"a bound must be a finite number, got {value!r}")
+        return value
+
+    @field_validator("choices")
+    @classmethod
+    def _validate_choices(cls, values: list[Any]) -> list[Any]:
+        """Require strings or finite numbers that differ as values (1 and 1.0 are one choice)."""
+        for value in values:
+            if not (isinstance(value, str) or _is_finite_number(value)):
+                raise ValueError(f"choices must be strings or finite numbers, got {value!r}")
+        if len(set(values)) != len(values):
+            raise ValueError(f"choices must be unique, got {values!r}")
+        return values
 
     @model_validator(mode="after")
     def _check_consistency(self) -> HparamSpec:
         """Check bounds, choices and the default against the declared type."""
         if self.choices and self.type != "enum":
             raise ValueError("choices are only allowed for type 'enum'")
-        if self.type == "enum":
-            if not self.choices:
-                raise ValueError("type 'enum' needs a non-empty 'choices' list")
-            if len(set(map(repr, self.choices))) != len(self.choices):
-                raise ValueError(f"choices must be unique, got {self.choices!r}")
+        if self.type == "enum" and not self.choices:
+            raise ValueError("type 'enum' needs a non-empty 'choices' list")
+        if self.type == "json" and self.is_list:
+            raise ValueError("type 'json' takes no 'list' flag: a JSON value can be a list itself")
         if (self.min is not None or self.max is not None) and self.type not in _NUMERIC_TYPES:
             raise ValueError("min and max only apply to types 'int' and 'float'")
         if self.min is not None and self.max is not None and self.min > self.max:
@@ -177,9 +225,22 @@ class HparamSpec(BaseSchemaModel):
 
     def _check_value(self, value: Any) -> None:
         """Check one default value (or list item) against type, range and choices."""
+        if self.type == "json":
+            if not _is_json_value(value):
+                raise ValueError(
+                    f"default {value!r} is not a JSON value (null, a boolean, a finite number, "
+                    "a string, a list, or a mapping with string keys)"
+                )
+            return
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"default {value!r} is not a finite number")
         if not _matches_type(self.type, value):
             raise ValueError(f"default {value!r} does not match type {self.type!r}")
-        if self.type == "enum" and value not in self.choices:
+        # A choice counts only with its own type: 1.0 is not the choice 1, so the JSON text
+        # of a default is always the JSON text of one of the choices.
+        if self.type == "enum" and not any(
+            type(choice) is type(value) and choice == value for choice in self.choices
+        ):
             raise ValueError(f"default {value!r} is not one of the choices {self.choices!r}")
         if self.min is not None and value < self.min or self.max is not None and value > self.max:
             raise ValueError(f"default {value!r} is outside the range [{self.min}, {self.max}]")

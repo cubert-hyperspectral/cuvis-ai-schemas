@@ -80,6 +80,97 @@ def test_list_spec_checks_each_item():
         HparamSpec(type="int", list=True, default=[1, -1], min=0)
 
 
+@pytest.mark.parametrize(
+    "default",
+    [{"a": [1, 2.5, None, True]}, [[1, 2], [3, 4]], "text", "", 0, False, 1.5, {}, []],
+)
+def test_json_spec_takes_any_json_default(default):
+    assert HparamSpec(type="json", default=default).default == default
+
+
+def test_json_spec_without_default_is_required_or_nullable():
+    assert HparamSpec(type="json", required=True).default is None
+    assert HparamSpec(type="json", nullable=True).default is None
+    with pytest.raises(ValidationError, match="nullable"):
+        HparamSpec(type="json")
+
+
+@pytest.mark.parametrize(
+    "default",
+    [
+        object(),
+        {1: "a"},
+        (1, 2),
+        {"a": {1, 2}},
+        {"a": float("nan")},
+        [float("inf")],
+        [[float("-inf")]],
+    ],
+)
+def test_json_spec_refuses_what_json_cannot_carry(default):
+    with pytest.raises(ValidationError, match="JSON"):
+        HparamSpec(type="json", default=default)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"min": 0}, "min"),
+        ({"max": 1}, "max"),
+        ({"choices": [1]}, "choices"),
+        ({"list": True}, "list"),
+    ],
+)
+def test_json_spec_refuses_bounds_choices_and_list(extra, message):
+    with pytest.raises(ValidationError, match=message):
+        HparamSpec(type="json", default=[], **extra)
+
+
+@pytest.mark.parametrize(
+    "choices",
+    [
+        [object()],
+        [["a"]],
+        [{"a": 1}],
+        [True, False],
+        [None, "a"],
+        [float("nan")],
+        [1.0, float("inf")],
+    ],
+)
+def test_enum_choices_are_json_scalars(choices):
+    with pytest.raises(ValidationError, match="choices"):
+        HparamSpec(type="enum", required=True, choices=choices)
+
+
+def test_enum_choices_are_unique_as_values():
+    with pytest.raises(ValidationError, match="unique"):
+        HparamSpec(type="enum", required=True, choices=[1, 1.0])
+    assert HparamSpec(type="enum", required=True, choices=[1, "1"]).choices == [1, "1"]
+
+
+def test_enum_default_matches_a_choice_in_type_too():
+    assert HparamSpec(type="enum", choices=[1, 2], default=2).default == 2
+    with pytest.raises(ValidationError, match="choices"):
+        HparamSpec(type="enum", choices=[1, 2], default=2.0)
+    with pytest.raises(ValidationError, match="choices"):
+        HparamSpec(type="enum", choices=["1", "2"], default=1)
+    with pytest.raises(ValidationError, match="choices"):
+        HparamSpec(type="enum", choices=[True], default=1)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_default_and_bounds_refused(value):
+    with pytest.raises(ValidationError, match="finite"):
+        HparamSpec(type="float", default=value)
+    with pytest.raises(ValidationError, match="finite"):
+        HparamSpec(type="float", list=True, default=[0.5, value])
+    with pytest.raises(ValidationError, match="finite"):
+        HparamSpec(type="float", default=0.5, min=value)
+    with pytest.raises(ValidationError, match="finite"):
+        HparamSpec(type="float", default=0.5, max=value)
+
+
 def test_capability_hparams_keys_are_identifiers():
     entry = PluginCapabilityEntry(
         class_name="pkg.mod.Node",

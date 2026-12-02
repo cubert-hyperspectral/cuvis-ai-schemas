@@ -113,8 +113,25 @@ def node_port_spec_strategy() -> SearchStrategy[NodePortSpec]:
     )
 
 
+#: Any JSON value a ``json`` hparam can default to (no None at the top: that means "no default").
+_json_values: SearchStrategy[object] = st.recursive(
+    st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(min_value=-1000, max_value=1000),
+        st.floats(min_value=-1000.0, max_value=1000.0, allow_nan=False, allow_infinity=False),
+        short_text,
+    ),
+    lambda children: st.one_of(
+        st.lists(children, max_size=3),
+        st.dictionaries(short_text, children, max_size=3),
+    ),
+    max_leaves=6,
+).filter(lambda value: value is not None)
+
+
 def hparam_spec_strategy() -> SearchStrategy[HparamSpec]:
-    """Strategy for a valid :class:`HparamSpec`: bounded, required, enum, list and nullable."""
+    """Strategy for a valid :class:`HparamSpec`: bounded, required, enum, list, nullable, json."""
     bounded = st.integers(-5, 5).flatmap(
         lambda low: st.builds(
             HparamSpec,
@@ -137,6 +154,8 @@ def hparam_spec_strategy() -> SearchStrategy[HparamSpec]:
             lambda values: HparamSpec(type="bool", list=True, default=values)
         ),
         st.just(HparamSpec(type="str", nullable=True)),
+        st.builds(HparamSpec, type=st.just("json"), default=_json_values, description=short_text),
+        st.just(HparamSpec(type="json", required=True)),
     )
 
 

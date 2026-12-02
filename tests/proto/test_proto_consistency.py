@@ -356,6 +356,26 @@ def test_node_info_carries_doc_summary_hparams_and_availability() -> None:
     assert fields["availability"].enum_type.name == "NodeAvailability"
 
 
+def test_node_info_says_whether_hparams_were_declared() -> None:
+    """Field 13 tells 'no parameters' from 'no specs published'; a repeated field cannot."""
+    field = cuvis_ai_pb2.NodeInfo.DESCRIPTOR.fields_by_name["hparams_declared"]
+
+    assert field.number == 13
+    assert field.type == field.TYPE_BOOL
+    assert cuvis_ai_pb2.NodeInfo().hparams_declared is False
+
+    declared_empty = cuvis_ai_pb2.NodeInfo(class_name="Passthrough", hparams_declared=True)
+    read_back = cuvis_ai_pb2.NodeInfo.FromString(declared_empty.SerializeToString())
+    assert read_back.hparams_declared is True
+    assert list(read_back.hparams) == []
+
+    # A server that predates the field sends no flag: the client reads "not published".
+    from_older_server = cuvis_ai_pb2.NodeInfo.FromString(
+        cuvis_ai_pb2.NodeInfo(class_name="Passthrough").SerializeToString()
+    )
+    assert from_older_server.hparams_declared is False
+
+
 def test_node_availability_values_are_pinned() -> None:
     """Zero is UNSPECIFIED (not checked), so an older server's NodeInfo reads as 'load decides'."""
     values = cuvis_ai_pb2.NodeAvailability.DESCRIPTOR.values_by_name

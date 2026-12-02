@@ -792,6 +792,10 @@ message NodeInfo {
   string doc_summary = 10;          // One-line description from the manifest (empty when none)
   repeated HparamSpec hparams = 11; // Constructor parameters declared in the manifest
   NodeAvailability availability = 12;  // Whether this host can install the node's plugin
+  // True when the node's parameters were published, also for a node without
+  // parameters (`hparams` is then empty). False means no specs are known: an
+  // older manifest or server, or a class whose parameters could not be read.
+  bool hparams_declared = 13;
 }
 
 // Whether the host can install a node's plugin. Only a plugin from a named
@@ -803,10 +807,12 @@ enum NodeAvailability {
 }
 
 // One constructor parameter of a node, as its plugin manifest declares it.
+// `type` is text so that a later release can add one: a client shows a type
+// it does not know as raw JSON, the way it shows "json".
 message HparamSpec {
   string name = 1;
-  string type = 2;               // "int", "float", "bool", "str" or "enum"
-  bool list = 3;                 // The value is a list of `type`
+  string type = 2;               // "int", "float", "bool", "str", "enum" or "json" (any JSON value)
+  bool list = 3;                 // The value is a list of `type`; never set for "json"
   string default_json = 4;       // JSON of the default; empty when there is none
   bool required = 5;
   bool nullable = 6;

@@ -1128,7 +1128,7 @@ class PortSpec(_message.Message):
     def __init__(self, name: _Optional[str] = ..., dtype: _Optional[_Union[DType, str]] = ..., shape: _Optional[_Iterable[int]] = ..., optional: bool = ..., description: _Optional[str] = ..., variadic: bool = ...) -> None: ...
 
 class NodeInfo(_message.Message):
-    __slots__ = ("class_name", "full_path", "source", "plugin_name", "input_specs", "output_specs", "icon_svg", "category", "tags", "doc_summary", "hparams", "availability")
+    __slots__ = ("class_name", "full_path", "source", "plugin_name", "input_specs", "output_specs", "icon_svg", "category", "tags", "doc_summary", "hparams", "availability", "hparams_declared")
     class InputSpecsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -1155,6 +1155,7 @@ class NodeInfo(_message.Message):
     DOC_SUMMARY_FIELD_NUMBER: _ClassVar[int]
     HPARAMS_FIELD_NUMBER: _ClassVar[int]
     AVAILABILITY_FIELD_NUMBER: _ClassVar[int]
+    HPARAMS_DECLARED_FIELD_NUMBER: _ClassVar[int]
     class_name: str
     full_path: str
     source: str
@@ -1167,7 +1168,8 @@ class NodeInfo(_message.Message):
     doc_summary: str
     hparams: _containers.RepeatedCompositeFieldContainer[HparamSpec]
     availability: NodeAvailability
-    def __init__(self, class_name: _Optional[str] = ..., full_path: _Optional[str] = ..., source: _Optional[str] = ..., plugin_name: _Optional[str] = ..., input_specs: _Optional[_Mapping[str, PortSpec]] = ..., output_specs: _Optional[_Mapping[str, PortSpec]] = ..., icon_svg: _Optional[bytes] = ..., category: _Optional[_Union[NodeCategory, str]] = ..., tags: _Optional[_Iterable[_Union[NodeTag, str]]] = ..., doc_summary: _Optional[str] = ..., hparams: _Optional[_Iterable[_Union[HparamSpec, _Mapping]]] = ..., availability: _Optional[_Union[NodeAvailability, str]] = ...) -> None: ...
+    hparams_declared: bool
+    def __init__(self, class_name: _Optional[str] = ..., full_path: _Optional[str] = ..., source: _Optional[str] = ..., plugin_name: _Optional[str] = ..., input_specs: _Optional[_Mapping[str, PortSpec]] = ..., output_specs: _Optional[_Mapping[str, PortSpec]] = ..., icon_svg: _Optional[bytes] = ..., category: _Optional[_Union[NodeCategory, str]] = ..., tags: _Optional[_Iterable[_Union[NodeTag, str]]] = ..., doc_summary: _Optional[str] = ..., hparams: _Optional[_Iterable[_Union[HparamSpec, _Mapping]]] = ..., availability: _Optional[_Union[NodeAvailability, str]] = ..., hparams_declared: bool = ...) -> None: ...
 
 class HparamSpec(_message.Message):
     __slots__ = ("name", "type", "list", "default_json", "required", "nullable", "min", "max", "choices_json", "description")

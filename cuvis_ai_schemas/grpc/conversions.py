@@ -65,7 +65,10 @@ def hparam_spec_to_proto(name: str, spec: HparamSpec) -> cuvis_ai_pb2.HparamSpec
     """Build the ``NodeInfo.hparams`` entry for one declared parameter.
 
     ``default`` and each choice travel as JSON so their type survives (a float
-    default of ``1`` stays ``1``, a string choice stays a string).
+    default of ``1`` stays ``1``, a string choice stays a string). The JSON is
+    standard JSON: a value it cannot carry (``NaN``, infinity) raises
+    ``ValueError`` instead of being written as a bare token. A validated spec
+    never holds one.
     """
     bounds = {
         key: value for key, value in (("min", spec.min), ("max", spec.max)) if value is not None
@@ -74,10 +77,10 @@ def hparam_spec_to_proto(name: str, spec: HparamSpec) -> cuvis_ai_pb2.HparamSpec
         name=name,
         type=spec.type,
         list=spec.is_list,
-        default_json="" if spec.default is None else json.dumps(spec.default),
+        default_json="" if spec.default is None else json.dumps(spec.default, allow_nan=False),
         required=spec.required,
         nullable=spec.nullable,
-        choices_json=[json.dumps(choice) for choice in spec.choices],
+        choices_json=[json.dumps(choice, allow_nan=False) for choice in spec.choices],
         description=spec.description,
         **bounds,
     )
