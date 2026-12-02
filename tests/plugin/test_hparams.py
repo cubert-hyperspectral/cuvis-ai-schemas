@@ -341,6 +341,23 @@ def test_error_for_a_wrong_default_stays_short():
     assert len(refused.value.errors()[0]["msg"]) < 300
 
 
+@pytest.mark.parametrize("bound", [10**4000, 10**5000], ids=["4000 digits", "5000 digits"])
+def test_error_for_an_oversized_bound_names_the_rule_and_stays_short(bound):
+    """An integer no double holds is refused in one line, also one Python cannot print."""
+    with pytest.raises(ValidationError) as refused:
+        HparamSpec(type="int", required=True, max=bound)
+    message = refused.value.errors()[0]["msg"]
+    assert "double" in message
+    assert len(message) < 300
+
+
+def test_bound_is_a_double_so_an_exact_integer_past_64_bits_is_a_bound():
+    """The 64 bit rule is for integers a spec carries; a bound is kept and sent as a double."""
+    spec = HparamSpec(type="float", required=True, max=2**64)
+    assert isinstance(spec.max, float)
+    assert spec.max == 2.0**64
+
+
 def test_description_is_text_the_wire_can_carry():
     with pytest.raises(ValidationError, match="description"):
         HparamSpec(type="int", default=1, description="lone surrogate \ud800 here")

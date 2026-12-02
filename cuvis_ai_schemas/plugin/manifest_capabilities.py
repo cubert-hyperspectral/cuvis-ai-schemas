@@ -48,8 +48,9 @@ from pydantic import (
 
 from cuvis_ai_schemas.base import BaseSchemaModel
 
-# A PEP 508 extra name: letters and digits, with runs of '-', '_' or '.' between them.
-_EXTRA_NAME_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
+# A PEP 508 name, of a project or of an extra: letters and digits, with runs of '-', '_'
+# or '.' between them.
+_PEP508_NAME_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
 # PEP 685: extras compare equal after lower-casing and collapsing separator runs to '-'.
 _EXTRA_SEPARATORS_RE = re.compile(r"[-_.]+")
 
@@ -274,7 +275,7 @@ class HparamSpec(BaseSchemaModel):
             except OverflowError:
                 exact = False
             if not exact:
-                raise ValueError(f"the bound {value} cannot be held exactly as a double")
+                raise ValueError(f"the bound {_short(value)} cannot be held exactly as a double")
         return value
 
     @field_validator("min", "max")
@@ -829,7 +830,7 @@ class _BasePluginManifest(BaseSchemaModel):
         """
         normalised: list[str] = []
         for raw in value:
-            if not _EXTRA_NAME_RE.fullmatch(raw):
+            if not _PEP508_NAME_RE.fullmatch(raw):
                 raise ValueError(
                     f"Invalid extra {raw!r}: an extra name is letters, digits, '-', '_' and "
                     "'.', starting and ending with a letter or digit (PEP 508)."
@@ -993,7 +994,7 @@ class PackagePluginSource(_BasePluginManifest):
     @classmethod
     def _validate_package_name(cls, value: str) -> str:
         """Require a PEP 508 project name."""
-        if not _EXTRA_NAME_RE.fullmatch(value):
+        if not _PEP508_NAME_RE.fullmatch(value):
             raise ValueError(f"Invalid package_name {value!r} (PEP 508 project name).")
         return value
 
@@ -1191,7 +1192,7 @@ def write_plugin_manifest(manifest: PluginManifest, yaml_path: Path) -> None:
         if not data.get(key):
             # A manifest without weights or extras is written as earlier releases wrote it.
             data.pop(key, None)
-    # Dumped before the file is opened: a manifest that cannot be written must not empty
+    # Dumped before the file is opened: a manifest that cannot be dumped must not empty
     # the file it would have replaced.
     text = yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
