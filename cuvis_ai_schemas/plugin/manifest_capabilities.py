@@ -104,11 +104,11 @@ class NodePortSpec(BaseSchemaModel):
 # ---------------------------------------------------------------------------
 _NUMERIC_TYPES = ("int", "float")
 
-# An integer of a spec fits in 64 bits, signed or unsigned. Every JSON, YAML and proto
-# reader of the stack holds such a value, and writing it never meets the digit limit
-# Python puts on the text of an integer.
+# An integer of a spec fits in signed 64 bits. Every JSON, YAML and proto reader of the
+# stack holds such a value exactly, which is not true of the unsigned upper half, and
+# writing it never meets the digit limit Python puts on the text of an integer.
 _INT_MIN = -(2**63)
-_INT_MAX = 2**64 - 1
+_INT_MAX = 2**63 - 1
 
 
 def _number_fault(value: int | float) -> str | None:
@@ -116,7 +116,7 @@ def _number_fault(value: int | float) -> str | None:
     if isinstance(value, float):
         return None if math.isfinite(value) else f"{value!r} is not a finite number"
     if not _INT_MIN <= value <= _INT_MAX:
-        return f"an integer of {value.bit_length()} bits does not fit in 64 bits"
+        return "an integer outside the signed 64 bit range (-2**63 to 2**63 - 1)"
     return None
 
 
@@ -142,7 +142,7 @@ def _json_fault(value: object) -> str | None:
     """Say why a value is not a JSON value a spec carries, or None when it is one.
 
     Standard JSON carries it unchanged: no NaN, no tuple, text keys only, and
-    integers of at most 64 bits. The walk also keeps to ``_JSON_VALUE_LIMIT`` and
+    integers of at most 64 bits, signed. The walk also keeps to ``_JSON_VALUE_LIMIT`` and
     ``_JSON_DEPTH_LIMIT``. YAML
     anchors can make a list contain itself, or a few hundred bytes stand for
     millions of values. The items of a list or mapping count before they are
@@ -231,7 +231,7 @@ class HparamSpec(BaseSchemaModel):
     itself and every item in it counted), nested at most 32 levels deep, and it
     takes no ``list`` flag, bounds or choices. Defaults,
     bounds, choices and the description are values standard JSON and a proto
-    string carry (no NaN, no infinity, no integer of more than 64 bits, no lone
+    string carry (no NaN, no infinity, no integer outside signed 64 bits, no lone
     surrogate in any string), so a spec that validates always dumps and always
     converts to its proto message.
     """

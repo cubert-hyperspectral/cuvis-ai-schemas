@@ -202,20 +202,20 @@ def test_bounds_refuse_booleans_and_integers_a_double_cannot_hold():
     with pytest.raises(ValidationError, match="boolean"):
         HparamSpec(type="int", default=5, min=True, max=10)
     with pytest.raises(ValidationError, match="exactly"):
-        HparamSpec(type="int", default=2**63, max=2**63 - 1)
+        HparamSpec(type="int", default=5, max=2**63 - 1)
     with pytest.raises(ValidationError, match="exactly"):
         HparamSpec(type="int", default=2**53 + 1, max=2**53 + 1)
     with pytest.raises(ValidationError, match="exactly"):
         HparamSpec(type="int", default=2**53, min=2**53 + 1)
-    assert HparamSpec(type="int", default=2**63, max=2**63).max == 2**63
+    assert HparamSpec(type="int", default=2**62, max=2**63).max == 2**63
     with pytest.raises(ValidationError, match="range"):
-        HparamSpec(type="int", default=2**63 + 1024, max=2**63)
+        HparamSpec(type="int", default=2**62 + 1024, max=2**62)
 
 
 def test_bound_is_a_number_not_text():
     """A quoted number would be converted without the exactness check, so it is refused."""
     with pytest.raises(ValidationError, match="number"):
-        HparamSpec(type="int", default=2**63, max="9223372036854775807")
+        HparamSpec(type="int", default=5, max="9223372036854775807")
     with pytest.raises(ValidationError, match="number"):
         HparamSpec(type="float", default=0.5, max=Decimal("1"))
     assert HparamSpec(type="float", default=0.5, min=0, max=1.5).max == 1.5
@@ -305,24 +305,25 @@ def test_text_in_a_spec_is_text_the_wire_can_carry(spec):
 @pytest.mark.parametrize(
     "spec",
     [
-        {"type": "int", "default": 2**64},
+        {"type": "int", "default": 2**63},
+        {"type": "int", "default": 2**64 - 1},
         {"type": "int", "default": -(2**63) - 1},
         {"type": "float", "default": 10**5000},
         {"type": "int", "list": True, "default": [1, 10**5000]},
         {"type": "enum", "choices": [10**5000], "required": True},
         {"type": "json", "default": {"k": [10**5000]}},
     ],
-    ids=["above", "below", "float-default", "list-item", "choice", "json-value"],
+    ids=["above", "unsigned-edge", "below", "float-default", "list-item", "choice", "json-value"],
 )
-def test_integer_in_a_spec_fits_in_64_bits(spec):
-    """A larger one validates and then cannot be written: its text passes the digit limit."""
+def test_integer_in_a_spec_fits_in_signed_64_bits(spec):
+    """Not every reader holds more exactly, and a much larger one cannot even be written."""
     with pytest.raises(ValidationError) as refused:
         HparamSpec(**spec)
-    assert "64 bits" in refused.value.errors()[0]["msg"]
+    assert "signed 64 bit" in refused.value.errors()[0]["msg"]
 
 
-def test_integers_at_the_64_bit_edges_are_carried():
-    for edge in (-(2**63), 2**64 - 1):
+def test_integers_at_the_signed_64_bit_edges_are_carried():
+    for edge in (-(2**63), 2**63 - 1):
         spec = HparamSpec(type="int", default=edge)
         assert HparamSpec.from_json(spec.to_json()) == spec
         assert HparamSpec(type="json", default=[edge]).default == [edge]
