@@ -252,16 +252,24 @@ class HparamSpec(BaseSchemaModel):
         default=None,
         description=(
             "Default value (JSON); absent for a required parameter. None means no default, "
-            "so a parameter whose default is None is written as nullable without a default."
+            "so a parameter whose default is None is written as nullable without a default. "
+            "An integer in it lies within signed 64 bits."
         ),
     )
     required: bool = False
     nullable: bool = Field(default=False, description="None is an allowed value.")
-    min: float | None = Field(default=None, description="Inclusive lower bound, numbers only.")
-    max: float | None = Field(default=None, description="Inclusive upper bound, numbers only.")
+    min: float | None = Field(
+        default=None, description="Inclusive lower bound, numbers only; kept as a double."
+    )
+    max: float | None = Field(
+        default=None, description="Inclusive upper bound, numbers only; kept as a double."
+    )
     choices: list[Any] = Field(
         default_factory=list,
-        description="Allowed values, 'enum' only: strings or finite numbers, each one once.",
+        description=(
+            "Allowed values, 'enum' only: strings or finite numbers (an integer within "
+            "signed 64 bits), each one once."
+        ),
     )
     description: str = ""
 

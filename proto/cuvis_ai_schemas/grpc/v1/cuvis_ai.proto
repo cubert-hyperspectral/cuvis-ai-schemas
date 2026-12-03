@@ -813,12 +813,12 @@ message HparamSpec {
   string name = 1;
   string type = 2;               // "int", "float", "bool", "str", "enum" or "json" (any JSON value)
   bool list = 3;                 // The value is a list of `type`; never set for "json"
-  string default_json = 4;       // JSON of the default; empty when there is none
+  string default_json = 4;       // JSON of the default (integers within signed 64 bits); empty when there is none
   bool required = 5;
   bool nullable = 6;
   optional double min = 7;       // Inclusive bounds, numbers only
   optional double max = 8;
-  repeated string choices_json = 9;  // JSON of each allowed value, enum only
+  repeated string choices_json = 9;  // JSON of each allowed value, enum only; integers as in default_json
   string description = 10;
 }
 

@@ -208,8 +208,9 @@ def test_bounds_refuse_booleans_and_integers_a_double_cannot_hold():
     with pytest.raises(ValidationError, match="exactly"):
         HparamSpec(type="int", default=2**53, min=2**53 + 1)
     assert HparamSpec(type="int", default=2**62, max=2**63).max == 2**63
+    # 2**62 + 1 becomes 2**62 as a double: a range check on rounded values would let it pass.
     with pytest.raises(ValidationError, match="range"):
-        HparamSpec(type="int", default=2**62 + 1024, max=2**62)
+        HparamSpec(type="int", default=2**62 + 1, max=2**62)
 
 
 def test_bound_is_a_number_not_text():
