@@ -1,0 +1,13 @@
+name: demo_local
+capabilities:
+- class_name: demo_local.node.Identity
+  kind: node
+  data_module_name: ''
+  extras: []
+  category: unspecified
+  tags: []
+  icon_svg: ''
+  input_specs: {}
+  output_specs: {}
+  doc_summary: Pass the input on.
+path: ../demo-local
