@@ -13,6 +13,10 @@ widest** — treat schema edits as breaking-by-default and check downstream cons
 pipeline engine, gRPC, training) → `cuvis-ai` (node/operator library + CLIs) → plugins.
 `cuvis-ai-agentic-skills` is a Claude Code plugin; `dev-docs` holds internal ticket docs.
 
+Terms: the framework's words are defined once in cuvis-ai's
+[GLOSSARY.md](https://github.com/cubert-hyperspectral/cuvis-ai/blob/main/GLOSSARY.md); prose, docs and new
+names use them.
+
 ## Layout
 
 - `cuvis_ai_schemas/base.py` — `BaseSchemaModel`, the root of every schema.

@@ -17,6 +17,8 @@ Key points:
 - Full Pydantic validation
 - Optional extras for proto, torch, numpy, lightning, testing
 
+The words the framework uses are defined in the [Cuvis.AI glossary](https://github.com/cubert-hyperspectral/cuvis-ai/blob/main/GLOSSARY.md).
+
 ## Installation
 
 ```bash
