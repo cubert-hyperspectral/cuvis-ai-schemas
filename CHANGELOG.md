@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1 - 2026-12-04
+
+- `README.md` and `CLAUDE.md` point to the Cuvis.AI glossary in cuvis-ai (`GLOSSARY.md`), which defines the framework's terms once. No code change.
+
 ## 0.15.0 - 2026-12-03
 
 - Added `PackagePluginSource`, a third plugin manifest source: a prebuilt package from a named package index (`package_name`, an exact `version` pin such as `==0.1.0`, and `index`, a lower-case name such as `cubert-closed`). The manifest names the index only; each host maps the name to a registry URL or a wheel folder in its own configuration, so URLs, paths and credentials never appear in a manifest. The pin names one release without a local label; since a resolver reads `==0.1.0` as also matching `0.1.0+cpu`, an installer checks the installed version against `pinned_version` itself, both parsed as versions and with the local label counted (`1.0` and `1.0.0` are one release, `1.0.0+cpu` is another). Every node of a package source declares `hparams`. `parse_plugin_manifest` and `load_plugin_manifest` pick the source from the keys (`repo`/`tag`, `index`/`version`, `path`); keys of another source are rejected.
