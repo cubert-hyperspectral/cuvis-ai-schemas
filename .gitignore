@@ -206,5 +206,5 @@ configs/**/*.png
 *.log
 .history/
 .ru
-.gitnexus
 AGENTS.md
+.codegraph/
